@@ -13,6 +13,9 @@ def test_distinct_from_numeric():
 def test_distinct_from_non_numeric():
     assert AT.distinct_from("blue", "red") is True
     assert AT.distinct_from("blue", "blue") is False
+    assert AT.distinct_from(float("nan"), 5.0, tolerance=1.0) is False
+    assert AT.distinct_from(float("inf"), 5.0, tolerance=1.0) is False
+    assert AT.distinct_from(True, 1.0, tolerance=0.1) is True
 
 
 def test_make_mc_options_places_correct_answer_and_is_reproducible():

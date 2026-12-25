@@ -1,5 +1,6 @@
 manim>=0.19
 numpy>=1.26
+pillow>=10.0
 pymunk>=7.0
 opencv-python-headless>=4.9
 pytest>=8.0
