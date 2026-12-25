@@ -55,14 +55,28 @@ def encode(render_mod, scene: dict, out_path: Path) -> dict:
            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "23", str(out_path)]
     t0 = time.time()
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    for i in range(n):
-        img = render_mod.frame(scene, i / FPS).convert("RGB")
-        if img.size != SIZE:
-            img = img.resize(SIZE)
-        proc.stdin.write(np.asarray(img, dtype=np.uint8).tobytes())
-    proc.stdin.close()
-    if proc.wait() != 0:
-        raise RuntimeError(f"ffmpeg failed for {out_path}")
+    failed = True
+    try:
+        for i in range(n):
+            img = render_mod.frame(scene, i / FPS).convert("RGB")
+            if img.size != SIZE:
+                img = img.resize(SIZE)
+            proc.stdin.write(np.asarray(img, dtype=np.uint8).tobytes())
+        proc.stdin.close()
+        if proc.wait() != 0:
+            raise RuntimeError(f"ffmpeg failed for {out_path}")
+        failed = False
+    finally:
+        if proc.stdin and not proc.stdin.closed:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait()
+        if failed and out_path.exists():
+            out_path.unlink(missing_ok=True)
     return {"renderer": "pil+ffmpeg", "n_frames": n, "render_time_s": round(time.time() - t0, 2),
             "bytes": out_path.stat().st_size}
 
@@ -103,29 +117,40 @@ def run_generate(dataset: str, here: Path, sim, questions, render_mod, argv=None
 
 
 def _video_errors(path: Path, meta: dict) -> list[str]:
+    if not path.exists():
+        return [f"missing video {path.name}"]
+    if path.stat().st_size == 0:
+        return [f"empty video {path.name}"]
     try:
         import cv2
     except ImportError:
         return []
-    if not path.exists():
-        return [f"missing video {path.name}"]
     cap = cv2.VideoCapture(str(path))
-    w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    frames, moving, prev = 0, False, None
-    while True:
-        ok, fr = cap.read()
-        if not ok:
-            break
-        frames += 1
-        if prev is not None and not moving and np.abs(fr.astype(int) - prev).mean() > 0.05:
-            moving = True
-        prev = fr.astype(int)
-    cap.release()
+    try:
+        if not cap.isOpened():
+            return [f"could not open video {path.name}"]
+        w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        frames, moving, prev = 0, False, None
+        while True:
+            ok, fr = cap.read()
+            if not ok:
+                break
+            frames += 1
+            if prev is not None and not moving and np.abs(fr.astype(int) - prev).mean() > 0.05:
+                moving = True
+            prev = fr.astype(int)
+    finally:
+        cap.release()
     errs = []
+    if frames == 0:
+        return [f"video {path.name} decoded to 0 frames"]
     if [w, h] != meta["resolution"]:
         errs.append(f"resolution {w}x{h} != {meta['resolution']}")
-    if abs(frames / meta["fps"] - meta["duration_s"]) > 0.2:
-        errs.append(f"duration {frames / meta['fps']:.2f}s != planned {meta['duration_s']}s")
+    fps = meta.get("fps")
+    if not fps or fps <= 0:
+        errs.append(f"invalid fps {fps!r}")
+    elif abs(frames / fps - meta["duration_s"]) > 0.2:
+        errs.append(f"duration {frames / fps:.2f}s != planned {meta['duration_s']}s")
     if not moving:
         errs.append("video never changes (no motion)")
     return errs
@@ -144,6 +169,8 @@ def run_validate(dataset: str, here: Path, sim, questions, answers, render_mod, 
     with open(root / args.ann, encoding="utf8") as ann:
         lines = ann.readlines()
     for line in lines:
+        if not line.strip():
+            continue
         s = json.loads(line)
         n_s += 1
         sid, scene = s["sample_id"], s["params"]
@@ -158,7 +185,12 @@ def run_validate(dataset: str, here: Path, sim, questions, answers, render_mod, 
         for q in s["questions"]:
             n_q += 1
             kinds[(q["qid"], q["derivation_key"])] += 1
-            indep = answers.answer(q["derivation_key"], q["params"], scene)
+            try:
+                indep = answers.answer(q["derivation_key"], q["params"], scene)
+            except Exception as exc:  # noqa: BLE001 -- report as mismatch so full report is written
+                errors.append(f"{sid}/{q['qid']} ({q['derivation_key']}): answers.answer raised "
+                              f"{type(exc).__name__}: {exc}")
+                continue
             if indep is None or str(indep) != str(q["groundtruth"]):
                 errors.append(f"{sid}/{q['qid']} ({q['derivation_key']}): independent answer "
                               f"{indep!r} != stored {q['groundtruth']!r}")

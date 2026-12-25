@@ -71,7 +71,13 @@ def assert_rederivation(record: dict,
         stored = q.get("answer")
         if q.get("question_type") == "numeric":
             tol = q.get("answer_tolerance", 0.0) or 0.0
-            if not is_close(float(stored), float(expected), tol):
+            try:
+                stored_val = float(stored)
+                expected_val = float(expected)
+            except (TypeError, ValueError):
+                errors.append(f"{q.get('qid')}: non-numeric value (stored {stored!r}, recomputed {expected!r})")
+                continue
+            if not (math.isfinite(stored_val) and math.isfinite(expected_val)) or not is_close(stored_val, expected_val, tol):
                 errors.append(f"{q.get('qid')}: numeric mismatch (stored {stored}, recomputed {expected}, tol {tol})")
         elif expected != stored:
             errors.append(f"{q.get('qid')}: answer mismatch (stored {stored!r}, recomputed {expected!r})")
@@ -94,9 +100,13 @@ def assert_pixel_positions(detections: list[tuple[float, float] | None],
     the SAME pixel coordinate system); this just does the distance math and
     aggregation. A `None` detection (object not found at all) is reported as
     its own issue, not silently skipped."""
-    labels = labels or [str(i) for i in range(len(expecteds))]
+    labels = labels if labels is not None else [str(i) for i in range(len(expecteds))]
     issues = []
     errors = []
+    if len(detections) != len(expecteds):
+        issues.append(f"detection count mismatch: got {len(detections)} detections for {len(expecteds)} expected positions")
+    if len(labels) != len(expecteds):
+        issues.append(f"label count mismatch: got {len(labels)} labels for {len(expecteds)} expected positions")
     for label, det, exp in zip(labels, detections, expecteds):
         if det is None:
             issues.append(f"{label}: not detected")
@@ -235,7 +245,9 @@ def assert_media_integrity(media_path: Path, media_meta: dict | None, modality: 
     try:
         import numpy as np
         first = np.asarray(frames[0])
-        if first.max() == first.min():
+        if first.size == 0:
+            errors.append("first frame is empty")
+        elif first.max() == first.min():
             errors.append("first frame is a single flat color (all-black or all-identical)")
         if len(frames) > 1 and all(np.array_equal(np.asarray(f), first) for f in frames[1:]):
             errors.append("every sampled frame is pixel-identical")

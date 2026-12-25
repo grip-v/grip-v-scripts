@@ -7,6 +7,7 @@ generic, dataset-independent check §5 requires: the type-mix quota over a
 single sample's 10 questions.
 """
 from __future__ import annotations
+import math
 import random
 from collections import Counter
 
@@ -38,8 +39,18 @@ def distinct_from(candidate, correct, tolerance: float = 0.0) -> bool:
     """True if `candidate` is NOT within `tolerance` of `correct` -- the
     guard MC distractor generation must apply against the true answer
     (numeric: absolute distance; anything else: plain inequality)."""
-    if isinstance(correct, (int, float)) and isinstance(candidate, (int, float)):
-        return not is_close(float(candidate), float(correct), tolerance)
+    if isinstance(candidate, bool) != isinstance(correct, bool):
+        return True
+    if (
+        isinstance(correct, (int, float))
+        and not isinstance(correct, bool)
+        and isinstance(candidate, (int, float))
+        and not isinstance(candidate, bool)
+    ):
+        cand_f, corr_f = float(candidate), float(correct)
+        if not (math.isfinite(cand_f) and math.isfinite(corr_f)):
+            return False
+        return not is_close(cand_f, corr_f, tolerance)
     return candidate != correct
 
 

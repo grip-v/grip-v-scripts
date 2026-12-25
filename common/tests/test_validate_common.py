@@ -160,3 +160,33 @@ def test_write_validation_report(tmp_path):
 
     ok2 = VC.write_validation_report(path, [], n_samples=5, n_questions=50, n_mismatches=0)
     assert ok2 is True
+
+
+def test_assert_rederivation_handles_non_numeric_and_non_finite_numeric_values():
+    rec = _valid_record()
+    errors_none = VC.assert_rederivation(
+        rec, lambda record, q: None if q["question_type"] == "numeric" else q["answer"]
+    )
+    assert any("non-numeric" in e for e in errors_none)
+
+    errors_nan = VC.assert_rederivation(
+        rec, lambda record, q: float("nan") if q["question_type"] == "numeric" else q["answer"]
+    )
+    assert any("numeric mismatch" in e for e in errors_nan)
+
+
+def test_assert_pixel_positions_flags_length_mismatch():
+    result = VC.assert_pixel_positions(
+        detections=[(1.0, 1.0)],
+        expecteds=[(1.0, 1.0), (2.0, 2.0)],
+        pixel_tol=1.0,
+    )
+    assert any("detection count mismatch" in i for i in result["issues"])
+
+
+def test_assert_media_integrity_flags_empty_frame_array(tmp_path):
+    media_path = tmp_path / "fake.bin"
+    media_path.write_bytes(b"x")
+    empty = np.empty((0, 0, 3), dtype=np.uint8)
+    errors = VC.assert_media_integrity(media_path, None, "image", frame_reader=lambda p: [empty])
+    assert any("empty" in e for e in errors)

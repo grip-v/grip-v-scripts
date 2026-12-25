@@ -20,6 +20,7 @@ that re-derives the answer from the stored scene alone. The validator
 """
 from __future__ import annotations
 import json
+import math
 import random
 
 RUNGS = ("observation", "relational", "measurement", "integration", "counterfactual")
@@ -107,6 +108,8 @@ def number(questions: list[dict]) -> list[dict]:
 def ladder_errors(questions: list[dict], mode: str = "five") -> list[str]:
     if mode == "ten":
         return _ten_errors(questions)
+    if mode != "five":
+        return [f"unknown ladder mode {mode!r}"]
     errs = []
     if [q.get("qid") for q in questions] != ["q01", "q02", "q03", "q04", "q05"]:
         errs.append("expected qids q01..q05")
@@ -115,19 +118,27 @@ def ladder_errors(questions: list[dict], mode: str = "five") -> list[str]:
     if [q.get("rung") for q in questions] != list(RUNGS):
         errs.append(f"expected rungs {RUNGS}")
     for q in questions:
-        opts = q.get("options", [])
-        if len(opts) < 2 or len(set(opts)) != len(opts) or any(o in ("", None) for o in opts):
-            errs.append(f"{q.get('qid')}: bad options {opts}")
-        elif q["answer"] not in LETTERS[:len(opts)] or opts[LETTERS.index(q["answer"])] != q["answer_text"]:
-            errs.append(f"{q.get('qid')}: answer letter doesn't point at answer_text")
+        errs.extend(_option_errors(q))
     return errs
 
 
 def _option_errors(q: dict) -> list[str]:
     opts = q.get("options", [])
-    if len(opts) < 2 or len(set(opts)) != len(opts) or any(o in ("", None) for o in opts):
+    if (
+        not isinstance(opts, list)
+        or len(opts) < 2
+        or len(opts) > len(LETTERS)
+        or len(set(opts)) != len(opts)
+        or any(o in ("", None) for o in opts)
+    ):
         return [f"{q.get('qid')}: bad options {opts}"]
-    if q["answer"] not in LETTERS[:len(opts)] or opts[LETTERS.index(q["answer"])] != q["answer_text"]:
+    ans = q.get("answer")
+    if (
+        not isinstance(ans, str)
+        or len(ans) != 1
+        or ans not in LETTERS[:len(opts)]
+        or opts[LETTERS.index(ans)] != q.get("answer_text")
+    ):
         return [f"{q.get('qid')}: answer letter doesn't point at answer_text"]
     return []
 
@@ -155,7 +166,7 @@ def _ten_errors(questions: list[dict]) -> list[str]:
             errs.append(f"{q.get('qid')}: repeats derivation_key + params of an earlier question")
         seen.add(sig)
         mf = (q.get("params") or {}).get("min_fps")
-        if not isinstance(mf, (int, float)) or isinstance(mf, bool) or mf <= 0:
-            errs.append(f"{q.get('qid')}: params.min_fps missing or not a positive number")
+        if not isinstance(mf, (int, float)) or isinstance(mf, bool) or not math.isfinite(mf) or mf <= 0:
+            errs.append(f"{q.get('qid')}: params.min_fps missing or not a positive finite number")
         errs.extend(_option_errors(q))
     return errs
